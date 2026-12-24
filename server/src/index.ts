@@ -4,7 +4,7 @@ import { Context } from './core/context.js';
 import { AgentLoop, SessionLog } from './core/agent-loop.js';
 import { OpenAiCompatAdapter } from './plugins/openai-compat.js';
 import { ToolRegistry, builtinToolsPlugin } from './plugins/tools.js';
-import { assertPublicHttpsUrl, redact } from './core/ssrf.js';
+import { safeFetch, readCapped, redact } from './core/ssrf.js';
 import type { ChatMessage, Lane } from './core/types.js';
 
 // Stateless server: API keys arrive per-request from the phone, are used
@@ -83,14 +83,12 @@ export async function handle(ctx: Context, req: IncomingMessage, res: ServerResp
       const body = await readJson(req);
       const lane = sanitizeLanes([body.lane])[0];
       if (!lane?.baseUrl || !lane.apiKey) return json(res, 400, { ok: false, messageBn: 'Base URL ও API key দিন।' });
-      const base = await assertPublicHttpsUrl(lane.baseUrl.replace(/\/+$/, ''));
-      const r = await fetch(`${base.origin}${base.pathname.replace(/\/+$/, '')}/models`, {
-        redirect: 'manual',
+      const r = await safeFetch(lane.baseUrl.replace(/\/+$/, '') + '/models', {
         signal: AbortSignal.timeout(20_000),
         headers: { authorization: `Bearer ${lane.apiKey}` },
       });
       if (r.ok) {
-        const data: any = await r.json().catch(() => ({}));
+        const data: any = JSON.parse((await readCapped(r, 262_144)) || '{}');
         const models = Array.isArray(data?.data) ? data.data.map((m: any) => String(m.id)).slice(0, 100) : [];
         return json(res, 200, { ok: true, messageBn: 'সংযোগ ঠিক আছে', models });
       }
@@ -99,7 +97,9 @@ export async function handle(ctx: Context, req: IncomingMessage, res: ServerResp
 
     if (req.method === 'POST' && url.pathname === '/chat') {
       if (activeTurns >= 2) return json(res, 429, { error: 'busy', messageBn: 'সার্ভার ব্যস্ত, একটু পরে চেষ্টা করুন।' });
-      const body = await readJson(req);
+      activeTurns++;
+      let body: any;
+      try { body = await readJson(req); } catch (e) { activeTurns--; throw e; }
       const lanes = sanitizeLanes(body.lanes);
       const messages: ChatMessage[] = Array.isArray(body.messages)
         ? body.messages.slice(-40).map((m: any) => ({
@@ -107,10 +107,9 @@ export async function handle(ctx: Context, req: IncomingMessage, res: ServerResp
             content: String(m?.content ?? '').slice(0, 20_000),
           }))
         : [];
-      if (messages.length === 0) return json(res, 400, { error: 'messages_required' });
-      activeTurns++;
+      if (messages.length === 0) { activeTurns--; return json(res, 400, { error: 'messages_required' }); }
       const abort = new AbortController();
-      req.on('close', () => abort.abort());
+      res.on('close', () => abort.abort());
       res.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-cache',

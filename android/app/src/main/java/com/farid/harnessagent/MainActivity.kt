@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     private fun loadLanes() {
         lanes.clear()
         val raw = prefs.getString("lanes", "[]") ?: "[]"
-        val arr = JSONArray(raw)
+        val arr = try { JSONArray(raw) } catch (e: Exception) { JSONArray() }
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             lanes.add(Lane(o.getString("id"), o.getString("name"), o.getString("baseUrl"),
@@ -75,6 +75,7 @@ class MainActivity : Activity() {
     }
     private fun field(hint: String, value: String = "", password: Boolean = false) = EditText(this).apply {
         this.hint = hint; setText(value)
+        setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#8AA393"))
         if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
@@ -82,7 +83,7 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#0B1410"))
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setPadding(dp(12), dp(36), dp(12), dp(24))
         }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         head.addView(label(title, 20f).apply { setTextColor(Color.WHITE); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
@@ -123,12 +124,15 @@ class MainActivity : Activity() {
         chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 
+    @Volatile private var sending = false
     private fun send() {
+        if (sending) { toast("আগের উত্তর আসছে…"); return }
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
         if (lanes.none { it.enabled && vault.has(it.id) }) {
             toast("আগে লেনে API key যোগ করুন"); return
         }
+        sending = true
         input.setText("")
         history.add("user" to text)
         history.add("assistant" to "…")
@@ -142,7 +146,7 @@ class MainActivity : Activity() {
                     history[history.lastIndex] = "assistant" to "ত্রুটি: ${e.message}"
                     renderHistory()
                 }
-            }
+            } finally { sending = false }
         }
     }
 
@@ -192,6 +196,7 @@ class MainActivity : Activity() {
         val url = URL(lane.baseUrl.trimEnd('/') + "/chat/completions")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 20_000; readTimeout = 120_000
             setRequestProperty("content-type", "application/json")
             setRequestProperty("authorization", "Bearer $key")
@@ -226,6 +231,7 @@ class MainActivity : Activity() {
         setStatus("সার্ভারে পাঠানো হচ্ছে…")
         val conn = (URL(serverUrl.trimEnd('/') + "/chat").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 90_000; readTimeout = 180_000
             setRequestProperty("content-type", "application/json")
             val token = vault.get("server_token")
@@ -313,6 +319,7 @@ class MainActivity : Activity() {
             try {
                 val key = vault.get(lane.id) ?: throw Exception("key নেই")
                 val conn = (URL(lane.baseUrl.trimEnd('/') + "/models").openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
                     connectTimeout = 20_000; readTimeout = 20_000
                     setRequestProperty("authorization", "Bearer $key")
                 }
@@ -369,7 +376,7 @@ class MainActivity : Activity() {
     // ---------- settings ----------
     private fun showSettings() {
         val root = screen("সেটিংস")
-        root.addView(label("Plugin সার্ভার (ঐচ্ছিক)। খালি রাখলে সরাসরি প্রোভাইডারে চ্যাট যাবে। সার্ভার দিলে টুলসহ এজেন্ট মোড চলবে।")
+        root.addView(label("Plugin সার্ভার (ঐচ্ছিক)। খালি রাখলে সরাসরি প্রোভাইডারে চ্যাট যাবে। সার্ভার দিলে টুলসহ এজেন্ট মোড চলবে — তখন সব লেনের key ওই সার্ভারে যাবে, শুধু নিজের সার্ভারই দিন।")
             .apply { setTextColor(Color.WHITE) })
         val urlF = field("সার্ভার URL (https://…)", prefs.getString("serverUrl", "") ?: "")
         val tokenF = field("সার্ভার টোকেন", password = true)

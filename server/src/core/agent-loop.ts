@@ -29,6 +29,7 @@ export class AgentLoop {
       let text = '';
       const calls: ToolCall[] = [];
       const health: LaneHealth[] = [];
+      try {
       for await (const chunk of llm.stream({
         messages,
         tools: tools.schemas(),
@@ -40,7 +41,9 @@ export class AgentLoop {
         else if (chunk.type === 'text-delta') { text += chunk.text; yield { type: 'delta', text: chunk.text }; }
         else if (chunk.type === 'tool-call') calls.push(chunk.call);
       }
-      for (const h of health) yield { type: 'lane_health', ...h };
+      } finally {
+        for (const h of health) yield { type: 'lane_health', ...h };
+      }
       sessions.append({ ts: Date.now(), type: 'assistant/message', data: { text: redact(text, secrets), toolCalls: calls.map((c) => c.name) } });
 
       if (calls.length === 0) { yield { type: 'done' }; return; }

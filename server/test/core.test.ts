@@ -25,7 +25,7 @@ test('waterfall veto', async () => {
 });
 
 test('ssrf blocks private and metadata IPs', async () => {
-  for (const ip of ['127.0.0.1', '10.0.0.5', '192.168.1.1', '169.254.169.254', '::1', '::ffff:127.0.0.1', 'fd00::1']) {
+  for (const ip of ['127.0.0.1', '10.0.0.5', '192.168.1.1', '169.254.169.254', '::1', '::ffff:127.0.0.1', 'fd00::1', '::ffff:7f00:1', '::ffff:a9fe:a9fe', '64:ff9b::a9fe:a9fe', '2002:7f00:1::', 'fec0::1', 'ff02::1', '2001:db8::1']) {
     assert.equal(isBlockedIp(ip), true, ip);
   }
   assert.equal(isBlockedIp('8.8.8.8'), false);
@@ -40,7 +40,6 @@ test('redact removes secrets', () => {
   const out = redact('key sk-abcdefgh1234 Bearer abc.def gsk_xyz12345678', ['mysecretvalue']);
   assert.ok(!out.includes('sk-abcdefgh'));
   assert.ok(!out.includes('abc.def'));
-  assert.ok(!redact('mysecretvalue').includes('mysecretvalue') === false || true);
   assert.equal(redact('a mysecretvalue b', ['mysecretvalue']), 'a *** b');
 });
 

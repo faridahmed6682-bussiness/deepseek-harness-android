@@ -1,6 +1,6 @@
 import type { Plugin } from '../core/context.js';
 import type { ToolDefinition } from '../core/types.js';
-import { assertPublicHttpsUrl, redact } from '../core/ssrf.js';
+import { safeFetch, readCapped, redact } from '../core/ssrf.js';
 
 export class ToolRegistry {
   private tools = new Map<string, ToolDefinition>();
@@ -32,16 +32,16 @@ export const builtinToolsPlugin: Plugin = {
         description: 'Fetch a public https URL and return its text (untrusted data).',
         parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
         execute: async (args, signal) => {
-          const url = await assertPublicHttpsUrl(String(args.url ?? ''));
+          const rawUrl = String(args.url ?? '');
+          const url = new URL(rawUrl);
           const timeout = AbortSignal.timeout(15_000);
-          const res = await fetch(url, {
-            redirect: 'manual',
+          const res = await safeFetch(rawUrl, {
             signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
             headers: { 'user-agent': 'HarnessAgent/1.0' },
           });
           if (res.status >= 300 && res.status < 400) throw new Error('redirect_not_allowed');
           if (!res.ok) throw new Error(`fetch_failed_${res.status}`);
-          const text = (await res.text()).slice(0, 200_000);
+          const text = await readCapped(res, 512_000);
           const clean = text.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
           return `[untrusted web content from ${url.origin}]\n${redact(clean.slice(0, 12_000))}`;
         },

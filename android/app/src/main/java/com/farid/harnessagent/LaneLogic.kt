@@ -24,7 +24,10 @@ object LaneLogic {
     fun isValidBaseUrl(url: String): Boolean {
         val u = url.trim()
         if (!u.startsWith("https://")) return false
-        val host = u.removePrefix("https://").substringBefore('/').substringBefore(':')
+        if (u.contains('@') || u.any { it.isWhitespace() }) return false
+        val authority = u.removePrefix("https://").substringBefore('/')
+        if (authority.contains(':') && !authority.endsWith(":443")) return false
+        val host = authority.substringBefore(':')
         if (host.isEmpty() || host == "localhost") return false
         if (host.all { it.isDigit() || it == '.' }) return false // raw IP not allowed
         return host.contains('.')

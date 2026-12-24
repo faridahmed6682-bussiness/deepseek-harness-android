@@ -17,7 +17,7 @@ jobs:
           node-version: '24'
       - name: Secret pattern gate
         run: |
-          if grep -RInE --exclude=ci.yml '<redacted>|sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{16,}' --exclude-dir=node_modules --exclude-dir=.git . ; then
+          if grep -RIlE --exclude=ci.yml '<redacted>|sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{16,}' --exclude-dir=node_modules --exclude-dir=.git . ; then
             echo "secret pattern found" >> "$GITHUB_STEP_SUMMARY"; exit 1
           fi
       - name: Server test
@@ -67,7 +67,10 @@ jobs:
           cp "$APK" harness-agent-release.apk
           sha256sum harness-agent-release.apk | tee -a "$GITHUB_STEP_SUMMARY"
           ls -l harness-agent-release.apk >> "$GITHUB_STEP_SUMMARY"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs harness-agent-release.apk >> "$GITHUB_STEP_SUMMARY" || true
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs harness-agent-release.apk | tee /tmp/certs.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -qi "33:49:B3:8D:80:AE:85:C7:3F:52:6D:28:4B:B3:49:A1:03:41:92:4F:82:C0:0B:1C:FE:C9:74:E5:69:24:E0:D1" /tmp/certs.txt || {
+            echo "signer fingerprint mismatch — not the pinned key" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
       - name: Release
         uses: softprops/action-gh-release@v2
         with:

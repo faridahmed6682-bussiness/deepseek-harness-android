@@ -22,12 +22,21 @@ export function isBlockedIp(ip: string): boolean {
     });
   }
   if (kind === 6) {
-    const lower = ip.toLowerCase();
-    if (lower === '::1' || lower === '::') return true;
-    if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return true;
-    if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+    const lower = ip.toLowerCase().replace(/^\[|\]$/g, '');
+    // IPv4-mapped / compatible in dotted or hex form
     const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped) return isBlockedIp(mapped[1]);
+    const hexMapped = lower.match(/^::(?:ffff:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hexMapped) {
+      const hi = parseInt(hexMapped[1], 16), lo = parseInt(hexMapped[2], 16);
+      return isBlockedIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    // Only global unicast 2000::/3 allowed, minus special registries
+    const first = parseInt(lower.split(':')[0] || '0', 16);
+    if ((first & 0xe000) !== 0x2000) return true;
+    if (lower.startsWith('2001:db8:') || lower.startsWith('2001:0db8:')) return true; // documentation
+    if (lower.startsWith('2002:')) return true; // 6to4 can embed private IPv4
+    if (lower.startsWith('64:ff9b:')) return true; // NAT64
     return false;
   }
   return true; // not an IP at all -> blocked
@@ -40,7 +49,7 @@ export async function assertPublicHttpsUrl(raw: string): Promise<URL> {
   if (url.protocol !== 'https:') throw new Error('https_required');
   if (url.username || url.password) throw new Error('userinfo_not_allowed');
   if (url.port && url.port !== '443') throw new Error('port_not_allowed');
-  const host = url.hostname.replace(/\.$/, '');
+  const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (!host || host === 'localhost') throw new Error('host_not_allowed');
   if (isIP(host)) {
     if (isBlockedIp(host)) throw new Error('private_ip_blocked');
@@ -71,4 +80,52 @@ export function redact(text: string, extraSecrets: string[] = []): string {
     if (s && s.length >= 6) out = out.split(s).join('***');
   }
   return out;
+}
+
+import { Agent } from 'undici';
+
+/** Fetch with DNS pinning: connects to the validated IP, TLS SNI = hostname.
+ *  Prevents DNS-rebinding TOCTOU between guard check and connect. */
+export async function safeFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
+  const url = await assertPublicHttpsUrl(rawUrl);
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  let pinned: string | null = null;
+  let family = 4;
+  if (isIP(host)) {
+    pinned = host; family = isIP(host);
+  } else {
+    const records = await lookup(host, { all: true });
+    for (const r of records) if (isBlockedIp(r.address)) throw new Error('private_ip_blocked');
+    pinned = records[0].address; family = records[0].family;
+  }
+  const agent = new Agent({
+    connect: {
+      servername: isIP(host) ? undefined : host,
+      lookup: (_h: string, _o: unknown, cb: (e: Error | null, a: string, f: number) => void) =>
+        cb(null, pinned as string, family),
+    } as any,
+  });
+  try {
+    return await fetch(url, { ...init, redirect: 'manual', dispatcher: agent } as any);
+  } finally {
+    // Close after body consumed by caller is not possible here; undici Agent
+    // with keep-alive disabled via headers is handled by caller timeouts.
+    setTimeout(() => { void agent.close().catch(() => {}); }, 130_000).unref?.();
+  }
+}
+
+/** Read a response body with a hard byte cap. */
+export async function readCapped(res: Response, capBytes: number): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > capBytes) { await reader.cancel().catch(() => {}); throw new Error('response_too_large'); }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }

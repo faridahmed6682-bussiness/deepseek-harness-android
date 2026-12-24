@@ -40,7 +40,7 @@ class KeyVault(context: Context) {
         val iv = cipher.iv
         val ct = cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
         val blob = byteArrayOf(1) + iv + ct
-        prefs.edit().putString(id, Base64.encodeToString(blob, Base64.NO_WRAP)).apply()
+        prefs.edit().putString(id, Base64.encodeToString(blob, Base64.NO_WRAP)).commit()
     }
 
     fun get(id: String): String? {

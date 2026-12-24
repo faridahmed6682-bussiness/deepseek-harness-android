@@ -1,5 +1,5 @@
 import type { GenerateOptions, Lane, LlmAdapter, StreamChunk } from '../core/types.js';
-import { assertPublicHttpsUrl, redact } from '../core/ssrf.js';
+import { safeFetch, readCapped, redact } from '../core/ssrf.js';
 
 // OpenAI-compatible adapter with key-pool rotation across user-added free lanes.
 // Failover happens only before the first token is emitted.
@@ -35,8 +35,7 @@ export class OpenAiCompatAdapter implements LlmAdapter {
   }
 
   private async *streamLane(lane: Lane, options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const base = await assertPublicHttpsUrl(lane.baseUrl.replace(/\/+$/, ''));
-    const url = `${base.origin}${base.pathname.replace(/\/+$/, '')}/chat/completions`;
+    const url = lane.baseUrl.replace(/\/+$/, '') + '/chat/completions';
     const body: Record<string, unknown> = {
       model: lane.model,
       stream: true,
@@ -51,7 +50,7 @@ export class OpenAiCompatAdapter implements LlmAdapter {
     }
     const timeout = AbortSignal.timeout(120_000);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       method: 'POST',
       redirect: 'manual',
       signal,
@@ -65,11 +64,11 @@ export class OpenAiCompatAdapter implements LlmAdapter {
       throw Object.assign(new Error('redirect_not_allowed'), { status: res.status });
     }
     if (!res.ok || !res.body) {
-      const text = res.body ? (await res.text()).slice(0, 500) : '';
+      const text = res.body ? (await readCapped(res, 8192)).slice(0, 500) : '';
       const retryAfter = res.headers.get('retry-after');
       throw Object.assign(
         new Error(redact(`HTTP ${res.status} ${text}`, [lane.apiKey])),
-        { status: res.status, retryAfterMs: retryAfter ? Number(retryAfter) * 1000 : undefined },
+        { status: res.status, retryAfterMs: parseRetryAfter(retryAfter) },
       );
     }
     yield { type: 'lane', laneId: lane.id, laneName: lane.name, model: lane.model };
@@ -82,6 +81,7 @@ export class OpenAiCompatAdapter implements LlmAdapter {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > 1_000_000) throw new Error('response_too_large');
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
       for (const line of lines) {
@@ -148,4 +148,12 @@ function classify(lane: Lane, e: Error & { status?: number; retryAfterMs?: numbe
     return { laneId: lane.id, status: 'model_not_found' as const, cooldownUntil: now + 24 * 3600_000, messageBn: 'মডেল পাওয়া যায়নি' };
   }
   return { laneId: lane.id, status: 'error' as const, cooldownUntil: now + 30_000, messageBn: 'সাময়িক ত্রুটি' };
+}
+
+function parseRetryAfter(v: string | null): number | undefined {
+  if (!v) return undefined;
+  const secs = Number(v);
+  const ms = Number.isFinite(secs) ? secs * 1000 : Date.parse(v) - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return undefined;
+  return Math.min(ms, 30 * 60_000);
 }

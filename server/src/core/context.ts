@@ -41,7 +41,11 @@ export class Context {
     await this.activateReady();
   }
 
+  private activating = false;
   private async activateReady(): Promise<void> {
+    if (this.activating) return;
+    this.activating = true;
+    try {
     let progressed = true;
     while (progressed) {
       progressed = false;
@@ -53,6 +57,11 @@ export class Context {
           progressed = true;
         }
       }
+    }
+    } finally { this.activating = false; }
+    // plugins may have become ready during activation
+    if (this.pending.some((p) => (p.inject ?? []).every((k) => this.services.has(k)))) {
+      await this.activateReady();
     }
   }
 
