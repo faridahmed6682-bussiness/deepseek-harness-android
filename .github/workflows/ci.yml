@@ -25,6 +25,14 @@ jobs:
         run: |
           npm install --no-audit --no-fund 2>&1 | tee /tmp/npm.log || { tail -50 /tmp/npm.log >> "$GITHUB_STEP_SUMMARY"; exit 1; }
           npm test 2>&1 | tee /tmp/test.log || { grep -E 'fail|Error|✖' /tmp/test.log | head -50 >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+      - name: Production install simulation (Render parity)
+        working-directory: server
+        env:
+          NODE_ENV: production
+        run: |
+          rm -rf node_modules dist
+          npm install --no-audit --no-fund 2>&1 | tee /tmp/prod-npm.log || { tail -50 /tmp/prod-npm.log >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          npm run build 2>&1 | tee /tmp/prod-build.log || { tail -50 /tmp/prod-build.log >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
   android:
     runs-on: ubuntu-latest
