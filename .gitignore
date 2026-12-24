@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env*
+!.env.example
+*.keystore
+*.jks
+key.properties
+local.properties
+.gradle/
+build/
+app/build/
